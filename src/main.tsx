@@ -26,16 +26,16 @@ if (typeof window !== 'undefined') {
       window.addEventListener('load', startSw, {once: true});
     }
   } else if ('serviceWorker' in navigator) {
-    // Remove any previously registered dev-sw that may intercept requests and slow dev loads
+    // Remove any previously registered service worker (dev-sw or stale prod sw.js) so dev chunks load cleanly
     navigator.serviceWorker
       .getRegistrations()
-      .then((regs) => {
-        for (const reg of regs) {
-          if (reg.active?.scriptURL.includes('dev-sw')) {
-            reg.unregister().catch(() => {});
-          }
-        }
-      })
+      .then((regs) => Promise.all(regs.map((reg) => reg.unregister().catch(() => false))))
       .catch(() => {});
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k).catch(() => false))))
+        .catch(() => {});
+    }
   }
 }

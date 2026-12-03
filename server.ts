@@ -1815,6 +1815,7 @@ app.post('/api/admin/auth/register', (req, res) => {
       );
     }
 
+    invalidateServerReadCache();
     const session = createSessionForAdmin(adminId);
     res.status(201).json({
       token: session.token,
@@ -1849,6 +1850,7 @@ app.post('/api/admin/auth/login', (req, res) => {
         const insert = db
           .prepare("INSERT INTO admin_users (email, name, password_hash, role) VALUES (?, ?, ?, 'owner')")
           .run(email || 'owner@agizaflow.local', 'Business Owner', placeholderHash);
+        invalidateServerReadCache();
         admin = {
           id: Number(insert.lastInsertRowid),
           email: email || 'owner@agizaflow.local',
@@ -1994,6 +1996,7 @@ app.get('/api/admin/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
   res.write(': connected\n\n');
 
@@ -3219,7 +3222,8 @@ function injectDynamicOpenGraph(html: string, req: Request): string {
     }
   }
 
-  const absImage = imageUrl.startsWith('http') ? imageUrl : `${baseUrl}${imageUrl.startsWith('/') ? '' : '/'}${imageUrl}`;
+  const safeImg = String(imageUrl || '');
+  const absImage = safeImg.startsWith('http') ? safeImg : `${baseUrl}${safeImg.startsWith('/') ? '' : '/'}${safeImg}`;
   const ogUrl = `${baseUrl}${req.originalUrl}`;
 
   const bootstrapData = getPublicBootstrapData();
@@ -3238,7 +3242,6 @@ function injectDynamicOpenGraph(html: string, req: Request): string {
         ? [
             '/src/main.tsx',
             '/src/App.tsx',
-            '/src/index.css',
             '/src/components/Header.tsx',
             '/src/components/StoreIcons.tsx',
             '/src/components/OfflineIndicator.tsx',
@@ -3254,7 +3257,6 @@ function injectDynamicOpenGraph(html: string, req: Request): string {
         : [
             '/src/main.tsx',
             '/src/App.tsx',
-            '/src/index.css',
             '/src/components/Header.tsx',
             '/src/components/StorefrontView.tsx',
             '/src/components/StoreIcons.tsx',
@@ -3267,11 +3269,7 @@ function injectDynamicOpenGraph(html: string, req: Request): string {
             '/src/lib/format.ts',
           ]
       )
-        .map((href) =>
-          href.endsWith('.css')
-            ? `<link rel="preload" as="style" href="${href}" />`
-            : `<link rel="modulepreload" href="${href}" />`
-        )
+        .map((href) => `<link rel="modulepreload" href="${href}" />`)
         .join('\n    ')
     : '';
 
@@ -3336,7 +3334,13 @@ async function startServer() {
     app.get(['/', '/soko', '/soko/:code', '/package/:slug', '/checkout', '/track', '/admin', '/jisajili', '/account'], async (req, res, next) => {
       try {
         const transformed = await getTransformedDevHtml(req.originalUrl);
-        res.status(200).set({ 'Content-Type': 'text/html' }).send(injectDynamicOpenGraph(transformed, req));
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          })
+          .send(injectDynamicOpenGraph(transformed, req));
       } catch (e) {
         next(e);
       }
@@ -3383,7 +3387,13 @@ async function startServer() {
       if (req.path.startsWith('/api/')) return next();
       try {
         const transformed = await getTransformedDevHtml(req.originalUrl);
-        res.status(200).set({ 'Content-Type': 'text/html' }).send(injectDynamicOpenGraph(transformed, req));
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          })
+          .send(injectDynamicOpenGraph(transformed, req));
       } catch (e) {
         next(e);
       }
@@ -3430,7 +3440,13 @@ async function startServer() {
         }
         cachedProdHtml = fs.readFileSync(indexFile, 'utf-8');
       }
-      res.status(200).set({ 'Content-Type': 'text/html' }).send(injectDynamicOpenGraph(cachedProdHtml, req));
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'text/html',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        })
+        .send(injectDynamicOpenGraph(cachedProdHtml, req));
     });
   }
 

@@ -80,6 +80,7 @@ export default defineConfig(({ command }) => {
             '**/OrderDetailDrawer*',
             '**/src/assets/**',
           ],
+          cleanupOutdatedCaches: true,
           navigateFallback: null,
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { MailIcon as Mail, MapPinIcon as MapPin, PhoneIcon as Phone } from './components/StoreIcons';
 import type {
   CustomerUser,
@@ -20,19 +20,94 @@ import type { AdminProfile } from './components/admin/AdminAuthGate';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { normalizeWhatsAppDigits, WhatsAppChatButton } from './components/WhatsAppChatButton';
 
-const AdminAuthGate = lazy(() =>
+function lazyWithRetry<T extends ComponentType<any>>(
+  loader: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await loader();
+    } catch (firstErr) {
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      try {
+        return await loader();
+      } catch {
+        throw firstErr;
+      }
+    }
+  });
+}
+
+class AdminErrorBoundary extends Component<
+  { children: ReactNode; onBackStorefront: () => void },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Hitilafu ya kufungua ukurasa.';
+    return { hasError: true, message: msg };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('Admin route render/load error:', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="mx-auto max-w-md px-4 py-12">
+          <div className="rounded-xl border border-red-200 bg-white p-6 shadow-sm space-y-4 text-center">
+            <h2 className="text-lg font-semibold text-stone-900">
+              Imeshindwa kufungua Dashboard ya Msimamizi
+            </h2>
+            <p className="text-xs sm:text-sm text-stone-600">
+              Huenda kulikuwa na tatizo la mtandao au faili za muda za kivinjari zimepitwa na wakati. Bonyeza kuboresha ukurasa upya.
+            </p>
+            {this.state.message ? (
+              <p className="rounded-lg bg-red-50 px-3 py-2 text-[11px] text-red-800 break-words">
+                {this.state.message}
+              </p>
+            ) : null}
+            <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-lg bg-[#14532D] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:opacity-90 cursor-pointer"
+              >
+                Fungua Upya (Refresh)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                  this.props.onBackStorefront();
+                }}
+                className="rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-xs sm:text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
+              >
+                Rudi Dukani
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const AdminAuthGate = lazyWithRetry(() =>
   import('./components/admin/AdminAuthGate').then((m) => ({ default: m.AdminAuthGate }))
 );
-const AdminDashboard = lazy(() =>
+const AdminDashboard = lazyWithRetry(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
-const CheckoutFlow = lazy(() =>
+const CheckoutFlow = lazyWithRetry(() =>
   import('./components/CheckoutFlow').then((m) => ({ default: m.CheckoutFlow }))
 );
-const OrderTracker = lazy(() =>
+const OrderTracker = lazyWithRetry(() =>
   import('./components/OrderTracker').then((m) => ({ default: m.OrderTracker }))
 );
-const CustomerAuthModal = lazy(() =>
+const CustomerAuthModal = lazyWithRetry(() =>
   import('./components/CustomerAuthModal').then((m) => ({ default: m.CustomerAuthModal }))
 );
 
@@ -274,46 +349,48 @@ export default function App() {
 
       <div className="flex-1">
         {isAdmin ? (
-          !adminToken || !adminProfile ? (
-            <Suspense
-              fallback={
-                <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-stone-500">
-                  Inafungua sehemu ya Msimamizi...
-                </div>
-              }
-            >
-              <AdminAuthGate
-                onAuthenticated={(token, profile, initialDashboard) => {
-                  setInitialAdminDashboard(initialDashboard || null);
-                  setAdminToken(token);
-                  setAdminProfile(profile);
-                }}
-                onBackStorefront={() => navigate('/')}
-              />
-            </Suspense>
-          ) : (
-            <Suspense
-              fallback={
-                <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-stone-500">
-                  Inafungua Dashboard...
-                </div>
-              }
-            >
-              <AdminDashboard
-                initialOrderParam={searchParams.get('order') || undefined}
-                externalToken={adminToken}
-                externalAdmin={adminProfile}
-                initialDashboard={initialAdminDashboard}
-                onExternalLogout={() => {
-                  setAdminToken('');
-                  setAdminProfile(null);
-                  setInitialAdminDashboard(null);
-                }}
-                onGlobalRefresh={fetchBootstrap}
-                onBackStorefront={() => navigate('/')}
-              />
-            </Suspense>
-          )
+          <AdminErrorBoundary onBackStorefront={() => navigate('/')}>
+            {!adminToken || !adminProfile ? (
+              <Suspense
+                fallback={
+                  <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-stone-500">
+                    Inafungua sehemu ya Msimamizi...
+                  </div>
+                }
+              >
+                <AdminAuthGate
+                  onAuthenticated={(token, profile, initialDashboard) => {
+                    setInitialAdminDashboard(initialDashboard || null);
+                    setAdminToken(token);
+                    setAdminProfile(profile);
+                  }}
+                  onBackStorefront={() => navigate('/')}
+                />
+              </Suspense>
+            ) : (
+              <Suspense
+                fallback={
+                  <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-stone-500">
+                    Inafungua Dashboard...
+                  </div>
+                }
+              >
+                <AdminDashboard
+                  initialOrderParam={searchParams.get('order') || undefined}
+                  externalToken={adminToken}
+                  externalAdmin={adminProfile}
+                  initialDashboard={initialAdminDashboard}
+                  onExternalLogout={() => {
+                    setAdminToken('');
+                    setAdminProfile(null);
+                    setInitialAdminDashboard(null);
+                  }}
+                  onGlobalRefresh={fetchBootstrap}
+                  onBackStorefront={() => navigate('/')}
+                />
+              </Suspense>
+            )}
+          </AdminErrorBoundary>
         ) : isTrack ? (
           <Suspense
             fallback={

@@ -36,25 +36,20 @@ export function AdminAuthGate({ onAuthenticated, onBackStorefront }: AdminAuthGa
   const [authCredential, setAuthCredential] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Enforce manual typing even if browser/Google saved credentials
-  const [emailUnlocked, setEmailUnlocked] = useState(false);
-  const [passUnlocked, setPassUnlocked] = useState(false);
-  const [hasTypedPassword, setHasTypedPassword] = useState(false);
-
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    // Prefetch AdminDashboard softly after login gate paints so it doesn't compete with initial render
+    // Prefetch AdminDashboard softly after login gate paints so Dashboard opens instantly upon submit
     const prefetchTimer = window.setTimeout(() => {
       import('../AdminDashboard').catch(() => {});
-    }, 180);
+    }, 60);
 
     if (!initialAdminStatus) {
       apiFetchJson<{ needsSetup?: boolean; envConfigured?: boolean }>(
         '/api/admin/auth/status',
         undefined,
-        { retries: 0, timeoutMs: 5000 }
+        { retries: 2, timeoutMs: 12000 }
       )
         .then(({ res, data }) => {
           if (!res.ok) return;
@@ -78,8 +73,6 @@ export function AdminAuthGate({ onAuthenticated, onBackStorefront }: AdminAuthGa
     setPassword('');
     setConfirmPassword('');
     setAuthCredential('');
-    setHasTypedPassword(false);
-    setPassUnlocked(false);
     setError('');
   };
 
@@ -87,8 +80,8 @@ export function AdminAuthGate({ onAuthenticated, onBackStorefront }: AdminAuthGa
     e.preventDefault();
     setError('');
 
-    if (mode === 'login' && !hasTypedPassword) {
-      setError('Tafadhali andika nenosiri lako mwenyewe kwa mkono ili uweze kuingia.');
+    if (mode === 'login' && !password) {
+      setError('Tafadhali andika nenosiri lako ili uweze kuingia.');
       return;
     }
 
@@ -264,15 +257,8 @@ export function AdminAuthGate({ onAuthenticated, onBackStorefront }: AdminAuthGa
               required={mode === 'register' || !envConfigured}
               name="admin_manual_email_field"
               autoComplete="off"
-              readOnly={mode === 'login' && !emailUnlocked}
-              onFocus={() => setEmailUnlocked(true)}
-              onMouseDown={() => setEmailUnlocked(true)}
-              onTouchStart={() => setEmailUnlocked(true)}
               value={email}
-              onChange={(e) => {
-                if (mode === 'login' && !emailUnlocked) return;
-                setEmail(e.target.value);
-              }}
+              onChange={(e) => setEmail(e.target.value)}
               placeholder="admin@biashara.co.tz"
               className="w-full rounded-lg border border-stone-300 px-3.5 py-2.5 text-sm"
             />
@@ -316,21 +302,9 @@ export function AdminAuthGate({ onAuthenticated, onBackStorefront }: AdminAuthGa
                 autoComplete="new-password"
                 data-lpignore="true"
                 data-form-type="other"
-                readOnly={mode === 'login' && !passUnlocked}
-                onFocus={() => setPassUnlocked(true)}
-                onMouseDown={() => setPassUnlocked(true)}
-                onTouchStart={() => setPassUnlocked(true)}
                 value={password}
-                onChange={(e) => {
-                  if (mode === 'login' && !passUnlocked) {
-                    setPassword('');
-                    setHasTypedPassword(false);
-                    return;
-                  }
-                  setPassword(e.target.value);
-                  setHasTypedPassword(e.target.value.length > 0);
-                }}
-                placeholder="Andika nenosiri kwa mkono"
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Andika nenosiri lako"
                 className="w-full rounded-lg border border-stone-300 pl-3.5 pr-10 py-2.5 text-sm"
               />
               <button

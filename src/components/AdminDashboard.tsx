@@ -145,6 +145,8 @@ export function AdminDashboard({
     metrics: Record<string, number>;
     recentOrders: OrderRecord[];
   } | null>(initialDashboard?.overview || null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState('');
   const usedInitialOverviewRef = useRef(Boolean(initialDashboard?.overview));
   const usedInitialNotifRef = useRef(Boolean(initialDashboard?.notifications));
 
@@ -384,10 +386,26 @@ export function AdminDashboard({
 
   const loadOverview = async (token = authToken) => {
     if (!token) return;
-    const res = await fetch(apiUrl('/api/admin/overview'), {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) setOverview(await res.json());
+    setOverviewLoading(true);
+    setOverviewError('');
+    try {
+      const res = await fetch(apiUrl('/api/admin/overview'), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (!res.ok) {
+        setOverviewError('Imeshindwa kupakia muhtasari wa dashboard. Jaribu tena.');
+        return;
+      }
+      setOverview(await res.json());
+    } catch {
+      setOverviewError('Hitilafu ya mtandao wakati wa kupakia muhtasari wa dashboard.');
+    } finally {
+      setOverviewLoading(false);
+    }
   };
 
   const loadOrders = async (token = authToken, overridePaymentStatus?: string) => {
@@ -402,37 +420,54 @@ export function AdminDashboard({
     if (filterPackageId) params.set('packageId', filterPackageId);
     if (filterDateFrom) params.set('dateFrom', filterDateFrom);
 
-    const res = await fetch(apiUrl(`/api/admin/orders?${params.toString()}`), {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setOrders(data.orders || []);
+    try {
+      const res = await fetch(apiUrl(`/api/admin/orders?${params.toString()}`), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        setOrders(data.orders || []);
+      }
+    } catch {
+      // Ignore transient network failures
     }
   };
 
   const loadProducts = async (token = authToken) => {
     if (!token) return;
-    const res = await fetch(apiUrl('/api/admin/products'), {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const prodList: ProductInfo[] = data.products || (data.product ? [data.product] : []);
-      setProducts(prodList);
-      setPackages(data.packages || []);
-      if (prodList.length > 0 && !newPkgProductId) {
-        setNewPkgProductId(prodList[0].id);
+    try {
+      const res = await fetch(apiUrl('/api/admin/products'), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
       }
+      if (res.ok) {
+        const data = await res.json();
+        const prodList: ProductInfo[] = data.products || (data.product ? [data.product] : []);
+        setProducts(prodList);
+        setPackages(data.packages || []);
+        if (prodList.length > 0 && !newPkgProductId) {
+          setNewPkgProductId(prodList[0].id);
+        }
+      }
+    } catch {
+      // Ignore transient network failures
     }
   };
 
   useEffect(() => {
     if (!authToken) return;
     if (section === 'overview') {
-      if (usedInitialOverviewRef.current) {
+      if (usedInitialOverviewRef.current && overview) {
         usedInitialOverviewRef.current = false;
       } else {
+        usedInitialOverviewRef.current = false;
         loadOverview();
       }
     }
@@ -458,7 +493,7 @@ export function AdminDashboard({
     }
 
     // Only preload products if missing (Overview already has initial metrics & recentOrders)
-    if (products.length === 0) loadProducts(authToken).catch(() => {});
+    if (products.length === 0) loadProducts(authToken);
 
     let evtSource: EventSource | null = null;
     const handleAlert = (event: MessageEvent) => {
@@ -493,8 +528,17 @@ export function AdminDashboard({
       }
     };
 
-    evtSource = new EventSource(apiUrl(`/api/admin/events?token=${encodeURIComponent(authToken)}`));
-    evtSource.addEventListener('admin_alert', handleAlert as EventListener);
+    try {
+      if (typeof EventSource !== 'undefined') {
+        evtSource = new EventSource(apiUrl(`/api/admin/events?token=${encodeURIComponent(authToken)}`));
+        evtSource.addEventListener('admin_alert', handleAlert as EventListener);
+        evtSource.onerror = () => {
+          // Let browser reconnect or close cleanly without breaking UI
+        };
+      }
+    } catch {
+      evtSource = null;
+    }
 
     return () => {
       if (evtSource) {
@@ -1070,6 +1114,26 @@ export function AdminDashboard({
           ) : null}
 
           {/* 1. OVERVIEW */}
+          {section === 'overview' && !overview ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center space-y-3">
+              {overviewError ? (
+                <>
+                  <p className="text-sm font-medium text-red-700">{overviewError}</p>
+                  <button
+                    type="button"
+                    onClick={() => loadOverview()}
+                    className="rounded-lg bg-[#14532D] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                  >
+                    Jaribu Tena
+                  </button>
+                </>
+              ) : (
+                <p className="text-sm text-slate-500">
+                  {overviewLoading ? 'Inapakia takwimu za dashboard...' : 'Inaandaa muhtasari wa dashboard...'}
+                </p>
+              )}
+            </div>
+          ) : null}
           {section === 'overview' && overview ? (
             <div className="space-y-6">
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
