@@ -1,0 +1,6 @@
+{
+  "name": "AgizaFlow Botanicals",
+  "description": "Jukwaa la kisasa la ununuzi na usimamizi wa oda za vifurushi vya afya ya uzazi wa wanaume (FULL, NUSU na ROBO Package).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
