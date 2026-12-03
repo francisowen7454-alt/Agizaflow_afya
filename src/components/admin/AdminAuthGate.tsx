@@ -45,8 +45,11 @@ export function AdminAuthGate({ onAuthenticated, onBackStorefront }: AdminAuthGa
   const [error, setError] = useState('');
 
   useEffect(() => {
-    // Prefetch AdminDashboard while user logs in so dashboard opens instantaneously
-    import('../AdminDashboard').catch(() => {});
+    // Prefetch AdminDashboard softly after login gate paints so it doesn't compete with initial render
+    const prefetchTimer = window.setTimeout(() => {
+      import('../AdminDashboard').catch(() => {});
+    }, 180);
+
     if (!initialAdminStatus) {
       apiFetchJson<{ needsSetup?: boolean; envConfigured?: boolean }>(
         '/api/admin/auth/status',
@@ -66,6 +69,8 @@ export function AdminAuthGate({ onAuthenticated, onBackStorefront }: AdminAuthGa
           }
         });
     }
+
+    return () => window.clearTimeout(prefetchTimer);
   }, []);
 
   const resetInputs = (nextMode: 'login' | 'register') => {

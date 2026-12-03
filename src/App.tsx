@@ -38,7 +38,6 @@ const CustomerAuthModal = lazy(() =>
 
 if (typeof window !== 'undefined' && stripBasePath(window.location.pathname).startsWith('/admin')) {
   import('./components/admin/AdminAuthGate').catch(() => {});
-  import('./components/AdminDashboard').catch(() => {});
 }
 
 export default function App() {
@@ -120,19 +119,13 @@ export default function App() {
 
   const prefetchAdmin = useCallback(() => {
     import('./components/admin/AdminAuthGate').catch(() => {});
-    import('./components/AdminDashboard').catch(() => {});
   }, []);
 
-  // Background-prefetch Admin chunks when on /admin or after initial storefront idle
+  // Preload AdminAuthGate only when navigating to /admin (not on customer storefront visits)
   useEffect(() => {
     if (route.startsWith('/admin')) {
       prefetchAdmin();
-      return;
     }
-    const timer = window.setTimeout(() => {
-      prefetchAdmin();
-    }, 900);
-    return () => window.clearTimeout(timer);
   }, [route, prefetchAdmin]);
 
   // Listen to browser back/forward navigation

@@ -12,12 +12,19 @@ function normalizeBasePath(raw?: string): string {
   return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  if (command === 'build') {
+    process.env.NODE_ENV = 'production';
+  }
   const rootDir = import.meta.dirname;
   const base = normalizeBasePath(process.env.VITE_BASE_PATH || process.env.BASE_PATH);
 
   return {
     base,
+    define:
+      command === 'build'
+        ? { 'process.env.NODE_ENV': JSON.stringify('production') }
+        : undefined,
     plugins: [
       react(),
       tailwindcss(),
@@ -66,6 +73,13 @@ export default defineConfig(() => {
         workbox: {
           importScripts: [`${base}push-sw.js`],
           globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            '**/AdminDashboard*',
+            '**/AdminSettingsPanels*',
+            '**/CheckoutFlow*',
+            '**/OrderDetailDrawer*',
+            '**/src/assets/**',
+          ],
           navigateFallback: null,
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
@@ -141,6 +155,7 @@ export default defineConfig(() => {
       ],
     },
     build: {
+      sourcemap: false,
       rollupOptions: {
         output: {
           manualChunks(id) {

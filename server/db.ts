@@ -256,6 +256,8 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_orders_order_number ON orders(order_number);
     CREATE INDEX IF NOT EXISTS idx_orders_payment_status ON orders(payment_status);
     CREATE INDEX IF NOT EXISTS idx_orders_order_status ON orders(order_status);
+    CREATE INDEX IF NOT EXISTS idx_orders_customer_id ON orders(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at);
 
     CREATE TABLE IF NOT EXISTS order_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -283,6 +285,8 @@ export function initDatabase(): void {
       submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
     );
+
+    CREATE INDEX IF NOT EXISTS idx_payment_evidence_order_id ON payment_evidence(order_id);
 
     CREATE TABLE IF NOT EXISTS payment_verification_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

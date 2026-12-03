@@ -280,7 +280,32 @@ function verifyEvidenceSignature(evidenceId: number, sig: string): boolean {
 // PUBLIC & LOCATION ENDPOINTS
 // ============================================================
 
-function getPublicBootstrapData() {
+let cachedPublicBootstrap: { data: ReturnType<typeof queryPublicBootstrapData>; expiresAt: number } | null = null;
+let cachedAdminStatus: { data: { needsSetup: boolean; envConfigured: boolean; hasAdmin: boolean }; expiresAt: number } | null = null;
+const CACHE_TTL_MS = 2000;
+
+export function invalidateServerReadCache(): void {
+  cachedPublicBootstrap = null;
+  cachedAdminStatus = null;
+}
+
+function getAdminStatusSnapshot() {
+  const now = Date.now();
+  if (cachedAdminStatus && cachedAdminStatus.expiresAt > now) {
+    return cachedAdminStatus.data;
+  }
+  const hasAdmin = hasAnyAdminUser();
+  const envConfigured = isEnvPasscodeConfigured();
+  const snapshot = {
+    needsSetup: !hasAdmin && !envConfigured,
+    envConfigured,
+    hasAdmin,
+  };
+  cachedAdminStatus = { data: snapshot, expiresAt: now + CACHE_TTL_MS };
+  return snapshot;
+}
+
+function queryPublicBootstrapData() {
   const websiteRaw = db.prepare('SELECT * FROM website_settings WHERE id = 1').get() as
     | Record<string, unknown>
     | undefined;
@@ -319,6 +344,16 @@ function getPublicBootstrapData() {
     paymentMethods,
     testimonials,
   };
+}
+
+function getPublicBootstrapData() {
+  const now = Date.now();
+  if (cachedPublicBootstrap && cachedPublicBootstrap.expiresAt > now) {
+    return cachedPublicBootstrap.data;
+  }
+  const data = queryPublicBootstrapData();
+  cachedPublicBootstrap = { data, expiresAt: now + CACHE_TTL_MS };
+  return data;
 }
 
 app.get('/api/public/bootstrap', (_req, res) => {
@@ -1590,13 +1625,7 @@ app.get('/api/public/orders/track', (req, res) => {
 // ============================================================
 
 app.get('/api/admin/auth/status', (_req, res) => {
-  const hasAdmin = hasAnyAdminUser();
-  const envConfigured = isEnvPasscodeConfigured();
-  res.json({
-    needsSetup: !hasAdmin && !envConfigured,
-    envConfigured,
-    hasAdmin,
-  });
+  res.json(getAdminStatusSnapshot());
 });
 
 function getAdminNotificationsData() {
@@ -1684,6 +1713,7 @@ app.post('/api/admin/auth/setup', (req, res) => {
       .run(email, name, passwordHash);
 
     const adminId = Number(result.lastInsertRowid);
+    invalidateServerReadCache();
     const session = createSessionForAdmin(adminId);
 
     res.status(201).json({
@@ -2050,6 +2080,7 @@ app.get('/api/admin/orders', requireAdminAuth, (req, res) => {
     params.push(dateTo);
   }
 
+  const limit = Math.min(500, Math.max(20, Number(req.query.limit) || 250));
   const orders = db
     .prepare(
       `SELECT o.*, c.full_name as customer_name, c.phone as customer_phone, c.whatsapp_phone as customer_whatsapp_phone, c.alt_phone as customer_alt_phone, c.email as customer_email,
@@ -2057,9 +2088,10 @@ app.get('/api/admin/orders', requireAdminAuth, (req, res) => {
        FROM orders o
        JOIN customers c ON c.id = o.customer_id
        WHERE ${where.join(' AND ')}
-       ORDER BY o.id DESC`
+       ORDER BY o.id DESC
+       LIMIT ?`
     )
-    .all(...params);
+    .all(...params, limit);
 
   res.json({ orders });
 });
@@ -3190,15 +3222,10 @@ function injectDynamicOpenGraph(html: string, req: Request): string {
   const absImage = imageUrl.startsWith('http') ? imageUrl : `${baseUrl}${imageUrl.startsWith('/') ? '' : '/'}${imageUrl}`;
   const ogUrl = `${baseUrl}${req.originalUrl}`;
 
-  const hasAdmin = hasAnyAdminUser();
-  const envConfigured = isEnvPasscodeConfigured();
+  const bootstrapData = getPublicBootstrapData();
   const bootstrapPayload = {
-    ...getPublicBootstrapData(),
-    adminStatus: {
-      needsSetup: !hasAdmin && !envConfigured,
-      envConfigured,
-      hasAdmin,
-    },
+    ...bootstrapData,
+    adminStatus: getAdminStatusSnapshot(),
   };
   const safeBootstrapJson = JSON.stringify(bootstrapPayload)
     .replace(/</g, '\\u003c')
@@ -3211,29 +3238,40 @@ function injectDynamicOpenGraph(html: string, req: Request): string {
         ? [
             '/src/main.tsx',
             '/src/App.tsx',
+            '/src/index.css',
             '/src/components/Header.tsx',
+            '/src/components/StoreIcons.tsx',
+            '/src/components/OfflineIndicator.tsx',
+            '/src/components/WhatsAppChatButton.tsx',
             '/src/components/admin/AdminAuthGate.tsx',
-            '/src/components/AdminDashboard.tsx',
             '/src/components/PWAInstallButton.tsx',
             '/src/lib/lucideShim.tsx',
+            '/src/lib/api.ts',
             '/src/lib/i18n.tsx',
             '/src/lib/bootstrap.ts',
+            '/src/lib/analytics.ts',
           ]
         : [
             '/src/main.tsx',
             '/src/App.tsx',
+            '/src/index.css',
             '/src/components/Header.tsx',
             '/src/components/StorefrontView.tsx',
             '/src/components/StoreIcons.tsx',
             '/src/components/OfflineIndicator.tsx',
             '/src/components/WhatsAppChatButton.tsx',
+            '/src/lib/api.ts',
             '/src/lib/i18n.tsx',
             '/src/lib/bootstrap.ts',
             '/src/lib/analytics.ts',
             '/src/lib/format.ts',
           ]
       )
-        .map((href) => `<link rel="modulepreload" href="${href}" />`)
+        .map((href) =>
+          href.endsWith('.css')
+            ? `<link rel="preload" as="style" href="${href}" />`
+            : `<link rel="modulepreload" href="${href}" />`
+        )
         .join('\n    ')
     : '';
 
@@ -3282,10 +3320,22 @@ async function startServer() {
     });
     devViteServer = vite;
 
+    let cachedDevBaseHtml: { html: string; mtimeMs: number } | null = null;
+    const getTransformedDevHtml = async (reqUrl: string): Promise<string> => {
+      const indexHtmlPath = path.resolve(process.cwd(), 'index.html');
+      const mtimeMs = fs.statSync(indexHtmlPath).mtimeMs;
+      if (cachedDevBaseHtml && cachedDevBaseHtml.mtimeMs === mtimeMs) {
+        return cachedDevBaseHtml.html;
+      }
+      const rawHtml = fs.readFileSync(indexHtmlPath, 'utf-8');
+      const transformed = await vite.transformIndexHtml(reqUrl, rawHtml);
+      cachedDevBaseHtml = { html: transformed, mtimeMs };
+      return transformed;
+    };
+
     app.get(['/', '/soko', '/soko/:code', '/package/:slug', '/checkout', '/track', '/admin', '/jisajili', '/account'], async (req, res, next) => {
       try {
-        const rawHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
-        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const transformed = await getTransformedDevHtml(req.originalUrl);
         res.status(200).set({ 'Content-Type': 'text/html' }).send(injectDynamicOpenGraph(transformed, req));
       } catch (e) {
         next(e);
@@ -3332,8 +3382,7 @@ async function startServer() {
     app.get('*', async (req, res, next) => {
       if (req.path.startsWith('/api/')) return next();
       try {
-        const rawHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
-        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const transformed = await getTransformedDevHtml(req.originalUrl);
         res.status(200).set({ 'Content-Type': 'text/html' }).send(injectDynamicOpenGraph(transformed, req));
       } catch (e) {
         next(e);

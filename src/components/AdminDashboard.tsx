@@ -457,12 +457,8 @@ export function AdminDashboard({
         .catch(() => {});
     }
 
-    // Preload orders, products (if missing), and settings panels immediately so switching tabs is instant
+    // Only preload products if missing (Overview already has initial metrics & recentOrders)
     if (products.length === 0) loadProducts(authToken).catch(() => {});
-    if (section !== 'orders' && section !== 'verification') {
-      loadOrders(authToken).catch(() => {});
-    }
-    import('./admin/AdminSettingsPanels').catch(() => {});
 
     let evtSource: EventSource | null = null;
     const handleAlert = (event: MessageEvent) => {
@@ -828,10 +824,27 @@ export function AdminDashboard({
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
+              const prefetchTab = () => {
+                if (
+                  item.id === 'customers' ||
+                  item.id === 'transport' ||
+                  item.id === 'delivery' ||
+                  item.id === 'payment' ||
+                  item.id === 'testimonials' ||
+                  item.id === 'branding' ||
+                  item.id === 'reports' ||
+                  item.id === 'general'
+                ) {
+                  import('./admin/AdminSettingsPanels').catch(() => {});
+                }
+              };
               return (
                 <button
                   key={item.id}
                   type="button"
+                  onMouseEnter={prefetchTab}
+                  onFocus={prefetchTab}
+                  onTouchStart={prefetchTab}
                   onClick={() => setSection(item.id)}
                   className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
